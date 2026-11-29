@@ -31,6 +31,7 @@ time-tracker report --all     # also break worked time down per project
 time-tracker report web       # worked time for one project only
 time-tracker report --range last-month             # a predefined calendar range
 time-tracker report --start 2026-10-01 --end 2026-10-15  # limit the range
+time-tracker report --day 2026-10-20    # detailed view of one day
 time-tracker log 2026-10-20 7h30m        # record a past day after the fact
 time-tracker log yesterday 7h30m web     # ... attributed to a project
 time-tracker log 2026-10-20 8h --replace # override everything for that day
@@ -97,6 +98,15 @@ Flex   : +1:30 overall
   or `--end`. The flex balance carried into the range is shown as the starting
   balance. The global report includes an **Away** column for vacation and sick
   leave (see [Away time](#away-time)).
+- `report --day DATE` shows a detailed view of a single day: the day's flex row,
+  the tracked sessions that started that day (with their `start` event ids and
+  worked time), the events making up those sessions, and any manual entries for
+  the day. Sessions are listed by local start date, matching how worked time is
+  attributed to days even when a session crosses midnight; an open session shows
+  `now` as its end. Every row shows its id, so a specific transition can be
+  identified unambiguously.
+  `--day` accepts `YYYY-MM-DD`, `today` or `yesterday` and cannot be combined
+  with a project, `--all`, `--start`/`--end` or `--range`.
 
 ### Live status view
 

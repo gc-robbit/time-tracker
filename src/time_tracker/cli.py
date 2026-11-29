@@ -151,6 +151,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="end date (YYYY-MM-DD, 'today' or 'yesterday')",
     )
     report.add_argument(
+        "--day",
+        metavar="DATE",
+        help=(
+            "show a detailed view of one local day: its sessions, events and "
+            "manual entries (YYYY-MM-DD, 'today' or 'yesterday')"
+        ),
+    )
+    report.add_argument(
         "--range",
         dest="period",
         metavar="PERIOD",
@@ -300,6 +308,7 @@ def _print_report(
     project: str | None = None,
     *,
     all_projects: bool = False,
+    detail_day: date | None = None,
     start: date | None = None,
     end: date | None = None,
 ) -> None:
@@ -328,9 +337,13 @@ def _print_report(
 
     summaries = tracker.day_summaries()
     if not summaries:
-        print(
-            "No time tracked yet. Start a session with 'time-tracker start <project>'."
-        )
+        if detail_day is not None:
+            print(f"No time tracked on {detail_day.isoformat()}.")
+        else:
+            print(
+                "No time tracked yet. "
+                "Start a session with 'time-tracker start <project>'."
+            )
         return
     if not any(_in_range(summary.day, start, end) for summary in summaries):
         print(f"No time tracked {_range_label(start, end)}.")
@@ -345,6 +358,49 @@ def _print_report(
         if project_days:
             print()
     _print_flex_section(tracker, start=start, end=end)
+
+
+def _print_day_detail(tracker: Tracker, day: date) -> None:
+    """Show the tracked sessions, events and manual entries behind one day."""
+    sessions = tracker.sessions(day)
+    print(f"Tracked sessions starting on {day.isoformat()}:")
+    if sessions:
+        rows = [
+            (
+                str(session.id),
+                format_wall_clock(session.started),
+                (
+                    format_wall_clock(session.ended)
+                    if session.ended is not None
+                    else "now"
+                ),
+                _project_label(session.project),
+                format_duration(session.worked),
+            )
+            for session in sessions
+        ]
+        _print_table(("ID", "Start", "End", "Project", "Worked"), rows)
+        events = [event for session in sessions for event in session.events]
+        print()
+        print("Events for these sessions:")
+        _print_table(
+            ("ID", "Date", "Time", "Event", "Project"),
+            [
+                (
+                    str(event.id),
+                    event.ts.astimezone().date().isoformat(),
+                    format_wall_clock(event.ts),
+                    event.event_type,
+                    event.project or "",
+                )
+                for event in events
+            ],
+        )
+    else:
+        print(f"No tracked sessions starting on {day.isoformat()}.")
+    print()
+    print(f"Manual entries on {day.isoformat()}:")
+    _print_logged_entries(tracker.logged_entries(day))
 
 
 def _run_config(args: argparse.Namespace, tracker: Tracker) -> None:
@@ -607,6 +663,16 @@ def _dispatch(args: argparse.Namespace, tracker: Tracker) -> None:
             raise ValueError("cannot combine a project with --all")
         if args.period and (args.start or args.end):
             raise ValueError("cannot combine --range with --start/--end")
+        if args.day and (args.start or args.end or args.period):
+            raise ValueError("cannot combine --day with --start/--end/--range")
+        if args.day and (project is not None or args.all):
+            raise ValueError("cannot combine --day with a project or --all")
+        if args.day:
+            day = _resolve_day(tracker, args.day)
+            _print_report(tracker, start=day, end=day, detail_day=day)
+            print()
+            _print_day_detail(tracker, day)
+            return
         if args.period:
             today = tracker.now().astimezone().date()
             start, end = _resolve_period(today, args.period)

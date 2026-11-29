@@ -66,6 +66,22 @@ class Session:
 
 
 @dataclass(frozen=True)
+class SessionRecord:
+    """A tracked session as recorded in the event log."""
+
+    id: int
+    started: datetime
+    ended: datetime | None
+    project: str
+    intervals: tuple[Interval, ...]
+    events: tuple[Event, ...]
+
+    @property
+    def worked(self) -> timedelta:
+        return sum((interval.duration for interval in self.intervals), ZERO)
+
+
+@dataclass(frozen=True)
 class DaySummary:
     day: date
     worked: timedelta
@@ -348,6 +364,96 @@ class Tracker:
         if open_since is not None:
             result.append(Interval(open_since, moment, project))
         return result
+
+    def sessions(self, day: date | None = None) -> list[SessionRecord]:
+        """All tracked sessions, oldest first, optionally filtered by start day.
+
+        A session's ``id`` is the id of its ``start`` event. An open session
+        includes the live interval up to now and has ``ended=None``. Events
+        are kept in log order so callers can show what made up each session.
+        """
+        records: list[SessionRecord] = []
+        events: list[Event] = []
+        started: datetime | None = None
+        start_id = 0
+        project = ""
+        intervals: list[Interval] = []
+        open_since: datetime | None = None
+        ended: datetime | None = None
+
+        for event in self.storage.events():
+            if event.event_type == "start":
+                if started is not None:
+                    # A new start closes the previous session at that boundary.
+                    if open_since is not None:
+                        intervals.append(Interval(open_since, event.ts, project))
+                    records.append(
+                        SessionRecord(
+                            start_id,
+                            started,
+                            event.ts,
+                            project,
+                            tuple(intervals),
+                            tuple(events),
+                        )
+                    )
+                started = event.ts
+                start_id = event.id
+                project = event.project or ""
+                intervals = []
+                open_since = event.ts
+                ended = None
+                events = [event]
+                continue
+            if started is None:
+                continue
+            events.append(event)
+            if event.event_type == "pause":
+                if open_since is not None:
+                    intervals.append(Interval(open_since, event.ts, project))
+                    open_since = None
+            elif event.event_type == "resume":
+                if open_since is None:
+                    open_since = event.ts
+            elif event.event_type == "stop":
+                if open_since is not None:
+                    intervals.append(Interval(open_since, event.ts, project))
+                    open_since = None
+                ended = event.ts
+                records.append(
+                    SessionRecord(
+                        start_id,
+                        started,
+                        ended,
+                        project,
+                        tuple(intervals),
+                        tuple(events),
+                    )
+                )
+                started = None
+                events = []
+
+        if started is not None:
+            if open_since is not None:
+                intervals.append(Interval(open_since, self.now(), project))
+            records.append(
+                SessionRecord(
+                    start_id,
+                    started,
+                    ended,
+                    project,
+                    tuple(intervals),
+                    tuple(events),
+                )
+            )
+
+        if day is not None:
+            records = [
+                record
+                for record in records
+                if record.started.astimezone().date() == day
+            ]
+        return records
 
     @property
     def default_project(self) -> str | None:

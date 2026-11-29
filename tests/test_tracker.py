@@ -236,6 +236,86 @@ def test_current_session_includes_live_interval(
     assert session.ended is None
 
 
+def test_sessions_is_empty_without_events(tracker: Tracker) -> None:
+    assert tracker.sessions() == []
+
+
+def test_sessions_replay_pauses_and_keep_event_ids(
+    tracker: Tracker, clock: FakeClock
+) -> None:
+    start = tracker.start("web")
+    clock.advance(hours=2)
+    pause = tracker.pause()
+    clock.advance(minutes=10)
+    resume = tracker.resume()
+    clock.advance(hours=1)
+    tracker.stop()
+    stop = tracker.last_event
+    assert stop is not None
+
+    sessions = tracker.sessions()
+    assert len(sessions) == 1
+    session = sessions[0]
+    assert session.id == start.id
+    assert session.started == start.ts
+    assert session.ended == stop.ts
+    assert session.project == "web"
+    assert session.worked == timedelta(hours=3)
+    assert [event.id for event in session.events] == [
+        start.id,
+        pause.id,
+        resume.id,
+        stop.id,
+    ]
+
+
+def test_sessions_lists_completed_sessions_oldest_first(
+    tracker: Tracker, clock: FakeClock
+) -> None:
+    first = tracker.start("web")
+    clock.advance(hours=1)
+    tracker.stop()
+    second = tracker.start("design")
+    clock.advance(minutes=30)
+    tracker.stop()
+
+    sessions = tracker.sessions()
+    assert [session.id for session in sessions] == [first.id, second.id]
+    assert [session.project for session in sessions] == ["web", "design"]
+    assert [session.worked for session in sessions] == [
+        timedelta(hours=1),
+        timedelta(minutes=30),
+    ]
+
+
+def test_sessions_include_live_interval_for_open_session(
+    tracker: Tracker, clock: FakeClock
+) -> None:
+    tracker.start("web")
+    clock.advance(hours=1, minutes=30)
+
+    sessions = tracker.sessions()
+    assert len(sessions) == 1
+    assert sessions[0].ended is None
+    assert sessions[0].worked == timedelta(hours=1, minutes=30)
+
+
+def test_sessions_filter_by_local_start_day(tracker: Tracker, clock: FakeClock) -> None:
+    first_day = clock.current.astimezone().date()
+    tracker.start("web")
+    clock.advance(hours=1)
+    tracker.stop()
+
+    clock.current += timedelta(days=1)
+    second_day = clock.current.astimezone().date()
+    tracker.start("design")
+    clock.advance(hours=1)
+    tracker.stop()
+
+    assert [session.project for session in tracker.sessions(first_day)] == ["web"]
+    assert [session.project for session in tracker.sessions(second_day)] == ["design"]
+
+
 def test_today_delta_and_flex_balance(tracker: Tracker, clock: FakeClock) -> None:
     tracker.start("web")
     clock.advance(hours=9)

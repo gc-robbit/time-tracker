@@ -146,6 +146,86 @@ def test_global_report_skips_project_aggregation(capsys, monkeypatch) -> None:
     assert "No time tracked yet" in capsys.readouterr().out
 
 
+def test_report_day_shows_sessions_events_and_manual_entries(capsys) -> None:
+    day = date.fromisoformat(_day(1))
+    with Storage() as storage:
+        start = datetime.combine(day, dt_time(9, 0)).astimezone(UTC)
+        pause = start + timedelta(hours=1)
+        resume = pause + timedelta(minutes=10)
+        stop = resume + timedelta(hours=1)
+        storage.add_event("start", start, project="web")
+        storage.add_event("pause", pause)
+        storage.add_event("resume", resume)
+        storage.add_event("stop", stop)
+        storage.add_manual_entry(day, 30, project="docs")
+
+    assert main(["report", "--day", day.isoformat()]) == 0
+    out = capsys.readouterr().out
+    assert "Flex (global):" in out
+    assert f"Tracked sessions starting on {day.isoformat()}:" in out
+    assert "Worked" in out
+    assert "2:00" in out  # two one-hour intervals, minus the ten-minute pause
+    assert "Events for these sessions:" in out
+    assert "pause" in out
+    assert "resume" in out
+    assert "stop" in out
+    assert f"Manual entries on {day.isoformat()}:" in out
+    assert "docs" in out
+    assert "2:30" in out  # tracked time plus the manual entry in the flex row
+
+
+def test_report_day_event_table_shows_local_dates(capsys) -> None:
+    day = date.fromisoformat(_day(1))
+    with Storage() as storage:
+        start = datetime.combine(day, dt_time(23, 0)).astimezone(UTC)
+        stop = datetime.combine(day + timedelta(days=1), dt_time(1, 0)).astimezone(UTC)
+        storage.add_event("start", start, project="web")
+        storage.add_event("stop", stop)
+
+    assert main(["report", "--day", day.isoformat()]) == 0
+    out = capsys.readouterr().out
+    assert day.isoformat() in out
+    assert (day + timedelta(days=1)).isoformat() in out
+
+
+def test_report_day_with_no_data(capsys) -> None:
+    day = _day(1)
+    assert main(["report", "--day", day]) == 0
+    out = capsys.readouterr().out
+    assert "No time tracked on" in out
+    assert "No tracked sessions starting on" in out
+    assert "No logged entries." in out
+
+
+def test_report_day_shows_open_session_as_now(capsys) -> None:
+    assert main(["start", "web"]) == 0
+    capsys.readouterr()
+
+    assert main(["report", "--day", "today"]) == 0
+    assert "now" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--start", "2026-01-01"],
+        ["--end", "2026-01-02"],
+        ["--range", "this-month"],
+        ["web"],
+        ["--all"],
+    ],
+)
+def test_report_day_rejects_other_filters(capsys, extra) -> None:
+    assert main(["report", "--day", "yesterday", *extra]) == 1
+    assert "cannot combine --day" in capsys.readouterr().err
+
+
+def test_report_day_rejects_future_date(capsys) -> None:
+    future = (datetime.now().astimezone().date() + timedelta(days=1)).isoformat()
+    assert main(["report", "--day", future]) == 1
+    assert "must not be in the future" in capsys.readouterr().err
+
+
 def test_start_at_specific_time(capsys) -> None:
     assert main(["start", "web", "--at", "00:00"]) == 0
     out = capsys.readouterr().out

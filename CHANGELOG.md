@@ -1,3 +1,9 @@
+## v0.13.0 (2026-11-29)
+
+### Feat
+
+- add detailed single-day report view
+
 ## v0.12.0 (2026-11-20)
 
 ### Feat

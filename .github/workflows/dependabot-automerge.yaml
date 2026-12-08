@@ -4,12 +4,23 @@ name: Dependabot automerge
 # enforces the `main` ruleset: CI must pass, the branch must be current, and
 # merges must be rebases. Major updates are left for manual review.
 #
-# `GITHUB_TOKEN` is intentionally read-only here. A dedicated Dependabot secret
-# supplies the write permissions needed to approve and to merge PRs that change
-# workflow files (which `GITHUB_TOKEN` can never do).
+# `GITHUB_TOKEN` is intentionally read-only here. A dedicated token supplies the
+# write permissions needed to approve and to merge PRs (including PRs that
+# change workflow files, which `GITHUB_TOKEN` can never merge). Store the same
+# token under both the *Dependabot* and *Actions* secret stores with the name
+# below: Dependabot-triggered runs only see the former, while the `push`
+# triggered job below only sees the latter.
+#
+# Auto-merge does not update a branch that has fallen behind `main`, and the
+# ruleset requires branches to be current. A PR opened right after another
+# merge is therefore born `BEHIND`, and PRs that fall behind later are never
+# retriggered, so ask Dependabot to rebase them. Its `synchronize` push
+# re-enters the `automerge` job, which re-approves and lets auto-merge finish.
 on:
   pull_request:
     types: [opened, reopened, synchronize]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -17,7 +28,7 @@ permissions:
 
 jobs:
   automerge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Fetch Dependabot metadata
@@ -33,6 +44,7 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          set -euo pipefail
           # The ruleset dismisses approvals when Dependabot pushes, so
           # re-approve on subsequent events without spamming duplicates.
           APPROVER="$(gh api user --jq .login)"
@@ -42,3 +54,44 @@ jobs:
             gh pr review --approve "$PR_URL"
           fi
           gh pr merge --auto --rebase "$PR_URL"
+          # A PR opened moments after another merge is born BEHIND, and no later
+          # push to `main` will retrigger it, so ask Dependabot to rebase now.
+          # Mergeability is computed lazily and can read UNKNOWN right after a
+          # push, so only act on a definite BEHIND.
+          if [ "$(gh pr view "$PR_URL" --json mergeStateStatus --jq .mergeStateStatus)" = "BEHIND" ]; then
+            gh pr comment "$PR_URL" --body '@dependabot rebase'
+          fi
+
+  # `main` moved, so any waiting Dependabot PRs are now behind. Ask Dependabot
+  # to rebase all of them; each rebase re-enters `automerge`, and the resulting
+  # merges push `main` again, so this eventually drains the queue.
+  #
+  # Do not use `gh pr update-branch` here instead: it rewrites the commits, so
+  # `dependabot/fetch-metadata` no longer recognises them as Dependabot's on
+  # the next run. `@dependabot rebase` keeps Dependabot-authored, signed
+  # commits.
+  rebase-behind:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      # Without a checkout there is no git remote for `gh` to infer the repo
+      # from; `GH_REPO` supplies it explicitly.
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Ask Dependabot to rebase behind PRs
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN }}
+        run: |
+          set -euo pipefail
+          behind="$(gh pr list --state open --base main --author 'app/dependabot' \
+            --limit 100 \
+            --json number,autoMergeRequest,mergeStateStatus \
+            --jq '.[] | select(.autoMergeRequest != null and .mergeStateStatus == "BEHIND") | .number')"
+          if [ -z "$behind" ]; then
+            echo "No behind Dependabot PRs."
+            exit 0
+          fi
+          while IFS= read -r pr; do
+            echo "Asking Dependabot to rebase #$pr"
+            gh pr comment "$pr" --body '@dependabot rebase'
+          done <<< "$behind"

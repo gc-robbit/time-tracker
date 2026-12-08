@@ -13,14 +13,19 @@ name: Dependabot automerge
 #
 # Auto-merge does not update a branch that has fallen behind `main`, and the
 # ruleset requires branches to be current. A PR opened right after another
-# merge is therefore born `BEHIND`, and PRs that fall behind later are never
+# merge is therefore born behind, and PRs that fall behind later are never
 # retriggered, so ask Dependabot to rebase them. Its `synchronize` push
 # re-enters the `automerge` job, which re-approves and lets auto-merge finish.
+#
+# Behind-ness is derived from the compare API rather than `mergeStateStatus`,
+# which GitHub computes lazily and can still report as current for a while
+# after `main` moves. `workflow_dispatch` provides a manual escape hatch.
 on:
   pull_request:
     types: [opened, reopened, synchronize]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,6 +48,7 @@ jobs:
           GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           # The ruleset dismisses approvals when Dependabot pushes, so
@@ -54,11 +60,10 @@ jobs:
             gh pr review --approve "$PR_URL"
           fi
           gh pr merge --auto --rebase "$PR_URL"
-          # A PR opened moments after another merge is born BEHIND, and no later
-          # push to `main` will retrigger it, so ask Dependabot to rebase now.
-          # Mergeability is computed lazily and can read UNKNOWN right after a
-          # push, so only act on a definite BEHIND.
-          if [ "$(gh pr view "$PR_URL" --json mergeStateStatus --jq .mergeStateStatus)" = "BEHIND" ]; then
+          # A PR opened moments after another merge is born behind, and no later
+          # push to `main` retriggers it, so ask Dependabot to rebase now.
+          behind_by="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD_SHA" --jq .behind_by 2>/dev/null || echo '')"
+          if [[ "$behind_by" =~ ^[0-9]+$ ]] && [ "$behind_by" -gt 0 ]; then
             gh pr comment "$PR_URL" --body '@dependabot rebase'
           fi
 
@@ -71,7 +76,7 @@ jobs:
   # the next run. `@dependabot rebase` keeps Dependabot-authored, signed
   # commits.
   rebase-behind:
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
       # Without a checkout there is no git remote for `gh` to infer the repo
@@ -83,15 +88,20 @@ jobs:
           GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN }}
         run: |
           set -euo pipefail
-          behind="$(gh pr list --state open --base main --author 'app/dependabot' \
+          candidates="$(gh pr list --state open --base main --author 'app/dependabot' \
             --limit 100 \
-            --json number,autoMergeRequest,mergeStateStatus \
-            --jq '.[] | select(.autoMergeRequest != null and .mergeStateStatus == "BEHIND") | .number')"
-          if [ -z "$behind" ]; then
-            echo "No behind Dependabot PRs."
+            --json number,headRefOid,autoMergeRequest \
+            --jq '.[] | select(.autoMergeRequest != null) | "\(.number) \(.headRefOid)"')"
+          if [ -z "$candidates" ]; then
+            echo "No open Dependabot PRs with auto-merge enabled."
             exit 0
           fi
-          while IFS= read -r pr; do
-            echo "Asking Dependabot to rebase #$pr"
-            gh pr comment "$pr" --body '@dependabot rebase'
-          done <<< "$behind"
+          while read -r pr head; do
+            # Compare rather than trust mergeStateStatus, which GitHub computes
+            # lazily and can still report as current right after `main` moves.
+            behind_by="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$head" --jq .behind_by 2>/dev/null || echo '')"
+            if [[ "$behind_by" =~ ^[0-9]+$ ]] && [ "$behind_by" -gt 0 ]; then
+              echo "Asking Dependabot to rebase #$pr (behind main by $behind_by)"
+              gh pr comment "$pr" --body '@dependabot rebase'
+            fi
+          done <<< "$candidates"

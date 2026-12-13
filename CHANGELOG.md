@@ -1,3 +1,9 @@
+## v0.14.0 (2026-12-13)
+
+### Feat
+
+- show away type in report
+
 ## v0.13.0 (2026-11-29)
 
 ### Feat

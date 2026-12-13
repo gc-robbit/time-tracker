@@ -87,6 +87,7 @@ class DaySummary:
     worked: timedelta
     target: timedelta
     away: timedelta = ZERO
+    away_kinds: tuple[str, ...] = ()
 
     @property
     def delta(self) -> timedelta:
@@ -496,7 +497,7 @@ class Tracker:
 
     def day_summaries(self, end: datetime | None = None) -> list[DaySummary]:
         target = self.target()
-        worked_by_day, away_by_day = self._time_by_day(end)
+        worked_by_day, away_by_day, away_kinds_by_day = self._time_by_day(end)
         days = sorted(worked_by_day.keys() | away_by_day.keys())
         return [
             DaySummary(
@@ -504,16 +505,20 @@ class Tracker:
                 worked_by_day.get(day, ZERO),
                 target,
                 away_by_day.get(day, ZERO),
+                away_kinds_by_day.get(day, ()),
             )
             for day in days
         ]
 
     def _time_by_day(
         self, end: datetime | None = None
-    ) -> tuple[dict[date, timedelta], dict[date, timedelta]]:
-        """Worked and away time per local day."""
+    ) -> tuple[
+        dict[date, timedelta], dict[date, timedelta], dict[date, tuple[str, ...]]
+    ]:
+        """Worked and away time per local day, plus the away kinds used."""
         worked_by_day: dict[date, timedelta] = {}
         away_by_day: dict[date, timedelta] = {}
+        away_kinds_by_day: dict[date, list[str]] = {}
         for interval in self.intervals(end):
             day = interval.start.astimezone().date()
             worked_by_day[day] = worked_by_day.get(day, ZERO) + interval.duration
@@ -526,24 +531,37 @@ class Tracker:
             else:
                 worked_by_day[entry.day] = ZERO
                 away_by_day[entry.day] = timedelta(minutes=entry.minutes)
+                away_kinds_by_day[entry.day] = [entry.kind]
         for entry in entries:
             if entry.replaces or entry.day in overrides:
                 continue
-            totals = away_by_day if entry.kind is not None else worked_by_day
-            totals[entry.day] = totals.get(entry.day, ZERO) + timedelta(
-                minutes=entry.minutes
-            )
-        return worked_by_day, away_by_day
+            if entry.kind is not None:
+                away_by_day[entry.day] = away_by_day.get(entry.day, ZERO) + timedelta(
+                    minutes=entry.minutes
+                )
+                kinds = away_kinds_by_day.setdefault(entry.day, [])
+                if entry.kind not in kinds:
+                    kinds.append(entry.kind)
+            else:
+                worked_by_day[entry.day] = worked_by_day.get(
+                    entry.day, ZERO
+                ) + timedelta(minutes=entry.minutes)
+        return (
+            worked_by_day,
+            away_by_day,
+            {day: tuple(kinds) for day, kinds in away_kinds_by_day.items()},
+        )
 
     def today_summary(self, end: datetime | None = None) -> DaySummary:
         moment = end or self.now()
         today = moment.astimezone().date()
-        worked_by_day, away_by_day = self._time_by_day(end)
+        worked_by_day, away_by_day, away_kinds_by_day = self._time_by_day(end)
         return DaySummary(
             today,
             worked_by_day.get(today, ZERO),
             self.target(),
             away_by_day.get(today, ZERO),
+            away_kinds_by_day.get(today, ()),
         )
 
     def project_days(self, end: datetime | None = None) -> dict[str, list[ProjectDay]]:

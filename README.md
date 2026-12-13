@@ -96,8 +96,9 @@ Flex   : +1:30 overall
   periods run through today, while `last-month`, `last-week` and `last-year`
   cover the full previous period. `--range` cannot be combined with `--start`
   or `--end`. The flex balance carried into the range is shown as the starting
-  balance. The global report includes an **Away** column for vacation and sick
-  leave (see [Away time](#away-time)).
+  balance. The global report includes **Away** and **Away type** columns so
+  vacation and sick leave are visible with their kind (see
+  [Away time](#away-time)).
 - `report --day DATE` shows a detailed view of a single day: the day's flex row,
   the tracked sessions that started that day (with their `start` event ids and
   worked time), the events making up those sessions, and any manual entries for
@@ -224,8 +225,9 @@ Leave is always a full working day: omit the duration, and the configured
 workday target is recorded (so `config workday 6h30m` logs `6:30` of leave).
 Passing a duration together with `--vacay` or `--sick` is rejected.
 
-Away days appear in the global report with an **Away** column. They are
-**neutral** for flex: the day's delta is `0:00` regardless of the target or
+Away days appear in the global report with an **Away** column and an
+**Away type** column showing `vacation` or `sick`. They are **neutral** for
+flex: the day's delta is `0:00` regardless of the target or
 any time worked that day, so leave neither adds to nor subtracts from your
 balance. Away time is not attributed to a project and does not appear in
 per-project reports. `--replace` also works with leave flags, overriding any

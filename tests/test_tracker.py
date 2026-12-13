@@ -491,6 +491,7 @@ def test_away_day_is_neutral_for_flex(tracker: Tracker, clock: FakeClock) -> Non
     summary = tracker.today_summary()
     assert summary.worked == timedelta(0)
     assert summary.away == timedelta(hours=8)
+    assert summary.away_kinds == ("vacation",)
     assert summary.delta == timedelta(0)
     assert tracker.flex_balance() == timedelta(0)
     assert tracker.project_days() == {}
@@ -542,8 +543,25 @@ def test_away_replacement_discards_worked_time(
     summary = tracker.today_summary()
     assert summary.worked == timedelta(0)
     assert summary.away == timedelta(hours=8)
+    assert summary.away_kinds == ("vacation",)
     assert summary.delta == timedelta(0)
     assert tracker.project_days() == {}
+
+
+def test_away_kinds_combine_and_follow_replacements(
+    tracker: Tracker, clock: FakeClock
+) -> None:
+    day = clock.current.astimezone().date()
+    tracker.log_away_day(day, "sick")
+    tracker.log_away_day(day, "vacation")
+
+    summary = next(s for s in tracker.day_summaries() if s.day == day)
+    assert summary.away_kinds == ("sick", "vacation")
+
+    tracker.log_away_day(day, "vacation", replace=True)
+
+    summary = next(s for s in tracker.day_summaries() if s.day == day)
+    assert summary.away_kinds == ("vacation",)
 
 
 def test_away_rejects_unknown_kind(tracker: Tracker, clock: FakeClock) -> None:

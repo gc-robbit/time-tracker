@@ -640,6 +640,8 @@ def test_log_away_time_and_report(capsys) -> None:
     assert main(["report", "--all", "--start", day]) == 0
     out = capsys.readouterr().out
     assert "Away" in out
+    assert "Away type" in out
+    assert "vacation" in out
     assert day in out
     assert "0:00" in out
     assert "8:00" in out

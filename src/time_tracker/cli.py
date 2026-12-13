@@ -295,12 +295,15 @@ def _print_flex_section(
                 summary.day.isoformat(),
                 format_duration(summary.worked),
                 format_duration(summary.away),
+                ", ".join(summary.away_kinds),
                 format_duration(summary.target),
                 format_signed(summary.delta),
                 format_signed(balance),
             )
         )
-    _print_table(("Date", "Worked", "Away", "Target", "Delta", "Balance"), rows)
+    _print_table(
+        ("Date", "Worked", "Away", "Away type", "Target", "Delta", "Balance"), rows
+    )
 
 
 def _print_report(

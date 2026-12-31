@@ -17,8 +17,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "commitizen>=4.20.2",
-    "prek>=0.6.1",
+    "commitizen>=4.21.1",
+    "prek>=0.6.2",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
